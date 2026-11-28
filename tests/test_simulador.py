@@ -60,5 +60,5 @@ def test_simulador_valida_lo_que_recibe(par):
     sim, _, _ = par
     assert sim.post("/api/simular", json={"canal": "telegram", "contacto_id": "1", "texto": "x"}).status_code == 422
     assert sim.post("/api/simular", json={"canal": "messenger", "contacto_id": "1", "texto": ""}).status_code == 400
-    assert sim.post("/v21.0/PAGE1/messages", json={"recipient": {"id": "1"}}).status_code == 401
+    assert sim.post("/v27.0/PAGE1/messages", json={"recipient": {"id": "1"}}).status_code == 401
     assert sim.get("/").status_code == 200

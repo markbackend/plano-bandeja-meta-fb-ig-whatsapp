@@ -85,6 +85,34 @@ def test_whatsapp_reacciones_se_ignoran_y_estados_se_leen():
     assert estados[0].id == "wamid.SAL1" and estados[0].estado == "read"
 
 
+# Cambios de los webhooks de Meta entre la v21.0 y la v27.0 (changelogs de Messenger y WhatsApp)
+
+def test_instagram_post_compartido_llega_como_ig_post():
+    """Desde el 27/04/2026 Instagram manda los posts compartidos como adjunto ig_post (antes share)."""
+    aviso = {"object": "instagram", "entry": [{"id": "IG1", "messaging": [{
+        "sender": {"id": "IGSID1"}, "recipient": {"id": "IG1"}, "timestamp": 1_700_000_000_000,
+        "message": {"mid": "ig_post_1", "attachments": [{"type": "ig_post", "payload": {
+            "ig_post_media_id": "1789", "title": "Nueva colección", "url": "https://cdn.example/post.jpg"}}]},
+    }]}]}
+    m = leer_evento(aviso)[0][0]
+    assert m.texto == ""
+    assert m.adjuntos == ({"tipo": "ig_post", "url": "https://cdn.example/post.jpg"},)
+
+
+def test_estados_whatsapp_sin_conversation_y_estado_played():
+    """Desde la v24.0 los estados ya no traen el objeto conversation; desde 11/2025 existe el estado played."""
+    aviso = {"object": "whatsapp_business_account", "entry": [{"id": "WABA1", "changes": [{
+        "field": "messages", "value": {
+            "messaging_product": "whatsapp", "metadata": {"phone_number_id": "PHONE1"},
+            "statuses": [
+                {"id": "wamid.1", "status": "read", "timestamp": "1700000000", "recipient_id": "549110000"},
+                {"id": "wamid.2", "status": "played", "timestamp": "1700000001", "recipient_id": "549110000"},
+            ]}}]}]}
+    mensajes, estados = leer_evento(aviso)
+    assert mensajes == []
+    assert [(e.id, e.estado, e.error) for e in estados] == [("wamid.1", "read", None), ("wamid.2", "played", None)]
+
+
 def test_firma():
     cuerpo = b'{"object":"page"}'
     firma = firmar(cuerpo, "secreto")

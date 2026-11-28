@@ -22,7 +22,7 @@ def test_messenger_usa_send_api_con_token_de_pagina(armar, tmp_path, graph, relo
     r = _responder(cliente, conv["id"])
     assert r.status_code == 200 and r.json()["meta_id"] == "m_SAL1"
     pedido = [p for p in graph.pedidos if p.method == "POST"][-1]
-    assert str(pedido.url) == f"{GRAPH}/v21.0/PAGE1/messages"
+    assert str(pedido.url) == f"{GRAPH}/v27.0/PAGE1/messages"
     assert pedido.headers["Authorization"] == "Bearer tok-fb"
     url, cuerpo = graph.envios()[-1]
     assert cuerpo == {"recipient": {"id": "PSID1"}, "messaging_type": "RESPONSE",
@@ -37,7 +37,7 @@ def test_instagram_usa_su_token(armar, tmp_path, graph, reloj):
     mandar(cliente, evento_instagram("IG1", "IGSID1", "hola", ts=reloj.ts()))
     _responder(cliente, conversaciones(cliente)[0]["id"])
     pedido = [p for p in graph.pedidos if p.method == "POST"][-1]
-    assert str(pedido.url) == f"{GRAPH}/v21.0/me/messages"
+    assert str(pedido.url) == f"{GRAPH}/v27.0/me/messages"
     assert pedido.headers["Authorization"] == "Bearer tok-ig"
 
 
@@ -47,7 +47,7 @@ def test_whatsapp_usa_cloud_api(armar, tmp_path, graph, reloj):
     r = _responder(cliente, conversaciones(cliente)[0]["id"], "x" * 5000)
     assert r.status_code == 200 and r.json()["meta_id"].startswith("wamid.")
     url, cuerpo = graph.envios()[-1]
-    assert url == f"{GRAPH}/v21.0/PHONE1/messages"
+    assert url == f"{GRAPH}/v27.0/PHONE1/messages"
     assert cuerpo["to"] == "5491100000001" and cuerpo["type"] == "text"
     assert len(cuerpo["text"]["body"]) == 4096  # se recorta al máximo de WhatsApp
 

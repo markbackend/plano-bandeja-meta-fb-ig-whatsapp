@@ -1,9 +1,10 @@
 {
   "estado": "listo",
-  "pruebas": "61 pasan, 0 fallan",
+  "pruebas": "63 pasan, 0 fallan",
+  "graph_api": "v27.0 (vigente desde el 04/11/2026; v21.0 vence el 21/01/2027). Revisado el 28/11/2026 en los changelogs de Graph API, Messenger y WhatsApp: sin cambios que rompan los envíos; pruebas nuevas para ig_post y estados sin conversation / played",
   "resumen": "Bandeja única Messenger + Instagram + WhatsApp con FastAPI y SQLite: webhook único con firma y sin duplicados, respuestas por el canal correcto con ventana de 24 h, bandeja web con clave (asignar, notas, resolver), automáticas por reglas.json y avisos por webhook/Telegram. Demo con simulador de Meta verificada (demo.py --verificar da DEMO OK).",
   "pendiente": [
-    "Verificar permisos, versión de la Graph API y códigos de error de ventana (2018278, 131047) en la documentación vigente de Meta antes del primer cliente",
+    "Verificar permisos y códigos de error de ventana (2018278, 131047) en la documentación vigente de Meta antes del primer cliente",
     "No probado contra Meta real (no hay cuentas): la primera adaptación tiene que incluir una prueba con la página y el número reales",
     "Opcionales según cliente: plantillas de WhatsApp, etiqueta HUMAN_AGENT, envío de adjuntos, usuarios por agente, PostgreSQL"
   ]

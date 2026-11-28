@@ -96,7 +96,7 @@ def hacer_config(tmp_path: Path, **cambios) -> Config:
         reglas.write_text(json.dumps(REGLAS_DE_PRUEBA, ensure_ascii=False), encoding="utf-8")
     datos = dict(
         app_secret=SECRETO, verify_token="verificame", clave_bandeja=CLAVE, agentes=["Ana", "Bruno"],
-        graph_url=GRAPH, api_version="v21.0",
+        graph_url=GRAPH, api_version="v27.0",
         fb_page_id="PAGE1", fb_token="tok-fb", ig_account_id="IG1", ig_token="tok-ig",
         wa_phone_number_id="PHONE1", wa_token="tok-wa",
         db_path=tmp_path / "bandeja.db", reglas_path=reglas, consultar_perfiles=True,

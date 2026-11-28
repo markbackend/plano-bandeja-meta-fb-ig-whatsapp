@@ -48,7 +48,7 @@ def config_demo() -> Config:
     return Config(
         app_secret=SECRETO, verify_token="verificar-demo", clave_bandeja="demo",
         agentes=["Ana", "Bruno", "Carla"],
-        graph_url=URL_SIMULADOR, api_version="v21.0",
+        graph_url=URL_SIMULADOR, api_version="v27.0",
         fb_page_id="PAGE_DEMO", fb_token="token-demo-pagina",
         ig_account_id="IG_DEMO", ig_token="token-demo-instagram",
         wa_phone_number_id="WA_DEMO", wa_token="token-demo-whatsapp",

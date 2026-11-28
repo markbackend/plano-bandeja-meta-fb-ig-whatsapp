@@ -77,7 +77,7 @@ de 24 h. Con `demo.py --verificar` hace la prueba de punta a punta y sale (impri
 .venv/Scripts/python.exe -m pytest
 ```
 
-58 pruebas. No usan internet: la Graph API, Telegram y el webhook de avisos se simulan con un transporte
+63 pruebas. No usan internet: la Graph API, Telegram y el webhook de avisos se simulan con un transporte
 httpx falso (`tests/conftest.py`), y la prueba de punta a punta conecta el simulador con la bandeja por
 `TestClient`. Cubren firma, verificación, los tres formatos, duplicados, ecos, estados de WhatsApp, envío
 por cada canal, ventana de 24 h (propia y error de Meta), reintentos, API con clave, asignación, notas,
@@ -118,6 +118,10 @@ automáticas, horario, recarga de reglas y avisos.
 > **Importante:** permisos, nombres de campos, versión de la Graph API, códigos de error, tiempos de
 > revisión y precios cambian seguido. Verificarlos en la documentación vigente de Meta
 > (developers.facebook.com/docs) antes de presupuestar y de desplegar.
+>
+> Versión de la Graph API: `v27.0` (la vigente, salió el 04/11/2026; la v21.0 deja de funcionar el
+> 21/01/2027). Se cambia con `META_API_VERSION`. Ver el
+> [changelog de Meta](https://developers.facebook.com/docs/graph-api/changelog).
 
 ## Desplegar
 

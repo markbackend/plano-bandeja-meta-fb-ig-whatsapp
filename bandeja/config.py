@@ -38,7 +38,7 @@ class Config:
     agentes: list[str] = field(default_factory=list)
     # Graph API
     graph_url: str = "https://graph.facebook.com"
-    api_version: str = "v21.0"
+    api_version: str = "v27.0"
     # Facebook Messenger (token de acceso de la página)
     fb_page_id: str = ""
     fb_token: str = ""
@@ -79,7 +79,7 @@ class Config:
             clave_bandeja=e("BANDEJA_CLAVE", ""),
             agentes=[a.strip() for a in e("AGENTES", "").split(",") if a.strip()],
             graph_url=e("META_GRAPH_URL", "https://graph.facebook.com").rstrip("/"),
-            api_version=e("META_API_VERSION", "v21.0"),
+            api_version=e("META_API_VERSION", "v27.0"),
             fb_page_id=e("FB_PAGE_ID", ""),
             fb_token=fb_token,
             ig_account_id=e("IG_ACCOUNT_ID", ""),
