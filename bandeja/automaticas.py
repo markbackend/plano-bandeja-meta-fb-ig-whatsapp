@@ -13,6 +13,8 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .revisar_reglas import explicar_json_roto, revisar_reglas
+
 log = logging.getLogger("bandeja.automaticas")
 
 
@@ -48,12 +50,29 @@ def _hora(valor: str) -> time:
     return time(int(h), int(m))
 
 
+def _activa(bloque: dict) -> bool:
+    """"activa": true / false. Un texto "no" o "false" (error común) NO activa la respuesta."""
+    valor = bloque.get("activa")
+    if isinstance(valor, str):
+        return normalizar_texto(valor).strip() in ("si", "true", "1", "yes", "activa", "on")
+    return bool(valor)
+
+
 class Reglas:
     def __init__(self, ruta: Path | str):
         self.ruta = Path(ruta)
         self._datos: dict = {}
         self._mtime: float | None = None
         self._lock = threading.Lock()
+        # Problemas de la última lectura, cada uno con "Arreglo: poné ..." (vacía = está bien)
+        self.problemas: list[str] = []
+
+    def _anotar_problemas(self, problemas: list[str]) -> None:
+        self.problemas = problemas
+        if problemas:
+            log.error("reglas.json tiene %d problema(s). La bandeja sigue andando, pero las respuestas automáticas "
+                      "afectadas no van a salir como se espera. Corré python -m bandeja.verificar para verlos "
+                      "de nuevo:\n%s", len(problemas), "\n".join(f"  - {x}" for x in problemas))
 
     def datos(self) -> dict:
         """Lee reglas.json si cambió. Si está roto, avisa en el log y sigue con las reglas anteriores."""
@@ -63,17 +82,24 @@ class Reglas:
             except FileNotFoundError:
                 if self._mtime != -1:
                     log.info("No existe %s: sin respuestas automáticas", self.ruta)
-                self._datos, self._mtime = {}, -1
+                self._datos, self._mtime, self.problemas = {}, -1, []
                 return self._datos
             if mtime != self._mtime:
+                texto = ""
                 try:
-                    datos = json.loads(self.ruta.read_text(encoding="utf-8"))
+                    texto = self.ruta.read_text(encoding="utf-8-sig")
+                    datos = json.loads(texto)
                     if not isinstance(datos, dict):
                         raise ValueError("el archivo tiene que ser un objeto JSON")
                     self._datos = datos
                     log.info("Reglas cargadas desde %s", self.ruta)
+                    self._anotar_problemas(revisar_reglas(datos))
+                except json.JSONDecodeError as error:
+                    log.error("reglas.json tiene un error: se siguen usando las reglas anteriores")
+                    self._anotar_problemas([explicar_json_roto(texto, error)])
                 except (ValueError, OSError) as error:
                     log.error("reglas.json tiene un error (%s): se siguen usando las reglas anteriores", error)
+                    self._anotar_problemas([f"reglas.json: {error}. Arreglo: partí del reglas.json del plano"])
                 self._mtime = mtime
             return self._datos
 
@@ -130,7 +156,7 @@ class Reglas:
         salida: list[Respuesta] = []
 
         bienvenida = datos.get("bienvenida") or {}
-        if conversacion_nueva and bienvenida.get("activa"):
+        if conversacion_nueva and _activa(bienvenida):
             t = self._texto_para(bienvenida, canal)
             if t:
                 salida.append(Respuesta("bienvenida", t))
@@ -140,8 +166,12 @@ class Reglas:
             salida.append(Respuesta("palabra_clave", t))
 
         fuera = datos.get("fuera_de_horario") or {}
-        if fuera.get("activa") and not self.en_horario(ahora):
-            cada = timedelta(hours=float(fuera.get("repetir_cada_horas", 12)))
+        if _activa(fuera) and not self.en_horario(ahora):
+            try:
+                horas = float(fuera.get("repetir_cada_horas", 12))
+            except (TypeError, ValueError):
+                horas = 12  # mal escrito: python -m bandeja.verificar dice el valor exacto
+            cada = timedelta(hours=horas)
             if ultimo_aviso_fuera is None or ahora - ultimo_aviso_fuera >= cada:
                 t = self._texto_para(fuera, canal)
                 if t:

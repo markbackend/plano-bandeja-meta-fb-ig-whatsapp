@@ -9,7 +9,7 @@ from .almacen import Almacen, Guardado, de_texto
 from .automaticas import Reglas, combinar
 from .avisos import Avisador
 from .config import Config
-from .meta import ClienteMeta, ErrorMeta, FueraDeVentana, explicar_ventana
+from .meta import HORAS_HUMAN_AGENT, ClienteMeta, ErrorMeta, FueraDeVentana, explicar_ventana
 from .normalizar import Mensaje, leer_evento
 
 log = logging.getLogger("bandeja.servicio")
@@ -114,11 +114,26 @@ class Bandeja:
 
     # ------------------------------------------------------------ salida (respuestas)
 
-    def ventana_abierta(self, conv: dict) -> bool:
+    def ventana_abierta(self, conv: dict, agente: bool = False) -> bool:
+        """True si se le puede escribir. agente=True: una persona (con HUMAN_AGENT=si, hasta 7 días)."""
         ultimo = de_texto(conv.get("ultimo_entrante"))
         if ultimo is None:
             return False
-        return self.reloj() - ultimo <= timedelta(hours=self.config.ventana_horas)
+        return self.reloj() - ultimo <= timedelta(hours=self.horas_ventana(conv["canal"], agente))
+
+    def horas_ventana(self, canal: str, agente: bool = False) -> int:
+        """24 h; 7 días para una persona en Messenger/Instagram si la app tiene Human Agent (HUMAN_AGENT=si)."""
+        if agente and self.config.human_agent and canal in ("messenger", "instagram"):
+            return max(self.config.ventana_horas, HORAS_HUMAN_AGENT)
+        return self.config.ventana_horas
+
+    def _etiqueta(self, conv: dict, automatica: bool) -> str | None:
+        """HUMAN_AGENT si responde una persona después de las 24 h normales (y antes de los 7 días)."""
+        if automatica or self.ventana_abierta(conv):
+            return None
+        if self.ventana_abierta(conv, agente=True):
+            return "HUMAN_AGENT"
+        return None
 
     def responder(self, conv_id: int, texto: str, autor: str) -> dict:
         """Responde desde la bandeja. Lanza FueraDeVentana sin enviar si pasaron las 24 h."""
@@ -132,10 +147,14 @@ class Bandeja:
         return {"meta_id": meta_id, "texto": texto, "autor": autor}
 
     def _enviar(self, conv: dict, texto: str, autor: str) -> str | None:
-        if not self.ventana_abierta(conv):
-            raise FueraDeVentana(explicar_ventana(conv["canal"], self.config.ventana_horas))
-        meta_id = self.meta.enviar_texto(conv["canal"], conv["contacto_id"], texto)
-        self.almacen.guardar_saliente(conv["id"], meta_id, texto, autor, self.reloj(),
-                                      automatica=autor.startswith("automática"))
+        automatica = autor.startswith("automática")
+        if not self.ventana_abierta(conv, agente=not automatica):
+            raise FueraDeVentana(explicar_ventana(conv["canal"], self.horas_ventana(conv["canal"], not automatica)))
+        etiqueta = self._etiqueta(conv, automatica)
+        if etiqueta:
+            meta_id = self.meta.enviar_texto(conv["canal"], conv["contacto_id"], texto, etiqueta=etiqueta)
+        else:
+            meta_id = self.meta.enviar_texto(conv["canal"], conv["contacto_id"], texto)
+        self.almacen.guardar_saliente(conv["id"], meta_id, texto, autor, self.reloj(), automatica=automatica)
         log.info("Enviado por %s a %s (%s): %s", conv["canal"], conv["contacto_id"], autor, meta_id)
         return meta_id

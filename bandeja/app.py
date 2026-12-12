@@ -55,6 +55,9 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
     bandeja = Bandeja(config, almacen, ClienteMeta(config, http), Reglas(config.reglas_path),
                       Avisador(config, http), reloj)
 
+    # Al arrancar se lee reglas.json: si tiene problemas, quedan en el log con el arreglo exacto (y en /salud).
+    bandeja.reglas.datos()
+
     app = FastAPI(title="Bandeja Meta (Messenger, Instagram, WhatsApp)", docs_url=None, redoc_url=None)
     app.state.bandeja = bandeja
     app.state.config = config
@@ -109,7 +112,9 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
 
     @app.get("/salud")
     def salud():
-        return {"ok": True, "canales_activos": config.canales_activos()}
+        bandeja.reglas.datos()
+        return {"ok": True, "canales_activos": config.canales_activos(),
+                "reglas_con_problemas": len(bandeja.reglas.problemas)}
 
     # ------------------------------------------------------------ API de la bandeja
 
@@ -126,16 +131,17 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
         if canal and canal not in CANALES:
             raise HTTPException(400, f"Canal desconocido: {canal}")
         convs = almacen.listar(estado or None, canal or None, agente or None, buscar_texto.strip() or None)
-        return [{**c, "ventana_abierta": bandeja.ventana_abierta(c)} for c in convs]
+        return [{**c, "ventana_abierta": bandeja.ventana_abierta(c, agente=True)} for c in convs]
 
     @app.get("/api/conversaciones/{conv_id}", dependencies=api)
     def ver(conv_id: int):
         conv = buscar(conv_id)
         almacen.marcar_leida(conv_id)
-        abierta = bandeja.ventana_abierta(conv)
+        abierta = bandeja.ventana_abierta(conv, agente=True)
         return {
             "conversacion": {**conv, "no_leidos": 0, "ventana_abierta": abierta},
-            "aviso_ventana": None if abierta else explicar_ventana(conv["canal"], config.ventana_horas),
+            "aviso_ventana": None if abierta else explicar_ventana(conv["canal"],
+                                                                   bandeja.horas_ventana(conv["canal"], True)),
             "mensajes": almacen.mensajes(conv_id),
             "notas": almacen.notas(conv_id),
         }

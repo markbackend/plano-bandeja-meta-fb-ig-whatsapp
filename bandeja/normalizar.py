@@ -4,6 +4,11 @@ Los tres canales llegan al mismo webhook pero con formatos distintos:
 - Messenger:  {"object": "page",       "entry": [{"id": PAGE_ID, "messaging": [...]}]}
 - Instagram:  {"object": "instagram",  "entry": [{"id": IG_ID,   "messaging": [...]}]}
 - WhatsApp:   {"object": "whatsapp_business_account", "entry": [{"changes": [{"value": {...}}]}]}
+
+Formato de Messenger e Instagram verificado el 12-12-2026 en
+developers.facebook.com/documentation/instagram-platform/webhooks/examples (mid, text, attachments, is_echo,
+is_deleted, is_unsupported, postback). El botón "Probar" del panel de la app y algunas configuraciones de Instagram
+mandan el mismo contenido dentro de "changes": [{"field": "messages", "value": {...}}]: también se lee.
 """
 
 import hashlib
@@ -11,6 +16,8 @@ import hmac
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+
+from .meta import es_bsuid
 
 log = logging.getLogger("bandeja.normalizar")
 
@@ -23,7 +30,7 @@ class Mensaje:
     id: str                      # id de Meta (mid en Messenger/Instagram, wamid en WhatsApp): evita duplicados
     canal: str                   # messenger | instagram | whatsapp
     cuenta_id: str               # página, cuenta de Instagram o número de WhatsApp que recibió el mensaje
-    contacto_id: str             # PSID, IGSID o número de WhatsApp del cliente
+    contacto_id: str             # PSID, IGSID, número de WhatsApp o BSUID (usuario de WhatsApp sin teléfono)
     contacto_nombre: str | None
     texto: str
     adjuntos: tuple[dict, ...] = field(default_factory=tuple)  # [{"tipo": "image", "url": ..., "id": ...}]
@@ -53,9 +60,11 @@ def firmar(cuerpo: bytes, app_secret: str) -> str:
 
 
 def _fecha_ms(valor) -> datetime:
+    """Messenger e Instagram mandan milisegundos; el aviso de prueba del panel de Meta a veces manda segundos."""
     try:
-        return datetime.fromtimestamp(int(valor) / 1000, tz=timezone.utc)
-    except (TypeError, ValueError):
+        numero = int(valor)
+        return datetime.fromtimestamp(numero / 1000 if numero > 10**11 else numero, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
         return datetime.now(timezone.utc)
 
 
@@ -86,10 +95,20 @@ def leer_evento(aviso: dict) -> tuple[list[Mensaje], list[EstadoEntrega]]:
 
 # ---------------------------------------------------------------- Messenger e Instagram
 
+def _items_messaging(entrada: dict) -> list[dict]:
+    """Los eventos de "messaging" y, si vienen en formato "changes" (field messages), los de cada value."""
+    items = [i for i in entrada.get("messaging") or [] if isinstance(i, dict)]
+    for cambio in entrada.get("changes") or []:
+        if isinstance(cambio, dict) and cambio.get("field") in ("messages", "messaging_postbacks") \
+                and isinstance(cambio.get("value"), dict):
+            items.append(cambio["value"])
+    return items
+
+
 def _leer_messaging(canal: str, entrada: dict) -> list[Mensaje]:
     cuenta = str(entrada.get("id", ""))
     salida = []
-    for item in entrada.get("messaging") or []:
+    for item in _items_messaging(entrada):
         emisor = str((item.get("sender") or {}).get("id", ""))
         receptor = str((item.get("recipient") or {}).get("id", ""))
         fecha = _fecha_ms(item.get("timestamp"))
@@ -162,14 +181,26 @@ def _leer_whatsapp(entrada: dict) -> tuple[list[Mensaje], list[EstadoEntrega]]:
             continue
         valor = cambio.get("value") or {}
         cuenta = str((valor.get("metadata") or {}).get("phone_number_id", ""))
-        nombres = {c.get("wa_id"): (c.get("profile") or {}).get("name") for c in valor.get("contacts") or []}
+        nombres = {}
+        for c in valor.get("contacts") or []:
+            if isinstance(c, dict):
+                for clave in (c.get("wa_id"), c.get("user_id")):
+                    if clave:
+                        nombres[clave] = (c.get("profile") or {}).get("name")
         for m in valor.get("messages") or []:
-            if m.get("type") == "reaction" or not m.get("id") or not m.get("from"):
+            if not isinstance(m, dict) or m.get("type") == "reaction" or not m.get("id"):
                 continue
+            # Usuarios con nombre de usuario pueden llegar sin `from`: se usa el BSUID (from_user_id) como
+            # identificador del cliente y se le responde con "recipient" (ver meta.es_bsuid).
+            contacto = m.get("from") or m.get("from_user_id")
+            if not contacto or (not m.get("from") and not es_bsuid(str(contacto))):
+                log.warning("Mensaje de WhatsApp %s sin teléfono ni BSUID válido: se ignora", m.get("id"))
+                continue
+            contacto = str(contacto)
             texto, adjuntos = _texto_whatsapp(m)
             mensajes.append(Mensaje(
                 id=m["id"], canal="whatsapp", cuenta_id=cuenta,
-                contacto_id=m["from"], contacto_nombre=nombres.get(m["from"]),
+                contacto_id=contacto, contacto_nombre=nombres.get(contacto) or nombres.get(m.get("from_user_id")),
                 texto=texto, adjuntos=adjuntos, fecha=_fecha_s(m.get("timestamp")),
             ))
         for s in valor.get("statuses") or []:
