@@ -6,13 +6,14 @@ Arranque:  python -m bandeja      (o  uvicorn bandeja.app:crear_app --factory)
 import hmac
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -26,6 +27,15 @@ from .servicio import Bandeja, NoEncontrada, ahora_utc
 
 log = logging.getLogger("bandeja.app")
 ESTATICOS = Path(__file__).resolve().parent / "estatico"
+_MEDIA_ID = re.compile(r"^[A-Za-z0-9_.-]{1,200}$")
+
+ARREGLO_FIRMA = ("Llegan avisos de Meta con firma inválida ({cuantos} hasta ahora, el último de {objeto}): META_APP_SECRET no "
+                 "es la clave secreta de la app que tiene el webhook, y esos mensajes se pierden. Arreglo: copiá "
+                 "developers.facebook.com > tu app > Configuración > Básica > Clave secreta de la app (botón Mostrar), "
+                 "ponela en META_APP_SECRET y reiniciá la bandeja")
+ARREGLO_FIRMA_IG = (" Si solo fallan los de Instagram y usás Instagram con inicio de sesión de Instagram, poné también "
+                    "IG_APP_SECRET=<Clave secreta de la app de Instagram> (developers.facebook.com > tu app > Instagram > "
+                    "Configuración de la API con inicio de sesión de Instagram)")
 
 
 class Respuesta(BaseModel):
@@ -61,6 +71,29 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
     app = FastAPI(title="Bandeja Meta (Messenger, Instagram, WhatsApp)", docs_url=None, redoc_url=None)
     app.state.bandeja = bandeja
     app.state.config = config
+    firmas = {"invalidas": 0, "objeto": ""}
+
+    def anotar_firma_invalida(cuerpo: bytes, con_firma: bool) -> None:
+        if not con_firma:  # sin encabezado: no vino de Meta (alguien probando la URL); no es de configuración
+            log.warning("Aviso sin firma X-Hub-Signature-256: se rechaza (Meta siempre firma)")
+            return
+        try:
+            objeto = str(json.loads(cuerpo).get("object") or "?")
+        except (ValueError, AttributeError):
+            objeto = "?"
+        firmas["invalidas"] += 1
+        firmas["objeto"] = objeto
+        texto = ARREGLO_FIRMA.format(cuantos=firmas["invalidas"], objeto=objeto)
+        if objeto == "instagram":
+            texto += ARREGLO_FIRMA_IG
+        log.warning(texto)
+
+    def arreglos() -> list[str]:
+        lista = list(bandeja.arreglos.values())
+        if firmas["invalidas"]:
+            texto = ARREGLO_FIRMA.format(cuantos=firmas["invalidas"], objeto=firmas["objeto"])
+            lista.insert(0, texto + (ARREGLO_FIRMA_IG if firmas["objeto"] == "instagram" else ""))
+        return lista
 
     def exigir_clave(authorization: str = Header(default="")) -> None:
         clave = authorization.removeprefix("Bearer ").strip()
@@ -88,8 +121,10 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
     @app.post("/webhook")
     async def recibir(request: Request, tareas: BackgroundTasks):
         cuerpo = await request.body()
-        if not firma_valida(cuerpo, request.headers.get("x-hub-signature-256"), config.app_secret):
-            log.warning("Aviso con firma inválida desde %s", request.client.host if request.client else "?")
+        firma = request.headers.get("x-hub-signature-256")
+        if not (firma_valida(cuerpo, firma, config.app_secret)
+                or (config.ig_app_secret and firma_valida(cuerpo, firma, config.ig_app_secret))):
+            anotar_firma_invalida(cuerpo, bool(firma))
             raise HTTPException(403, "Firma inválida")
         try:
             aviso = json.loads(cuerpo)
@@ -114,7 +149,10 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
     def salud():
         bandeja.reglas.datos()
         return {"ok": True, "canales_activos": config.canales_activos(),
-                "reglas_con_problemas": len(bandeja.reglas.problemas)}
+                "reglas_con_problemas": len(bandeja.reglas.problemas),
+                "firmas_invalidas": firmas["invalidas"],
+                # problemas de configuración vistos en los avisos, cada uno con "Arreglo: poné ..."
+                "arreglos": arreglos()}
 
     # ------------------------------------------------------------ API de la bandeja
 
@@ -158,6 +196,17 @@ def crear_app(config: Config | None = None, http: httpx.Client | None = None,
             raise HTTPException(409, str(error))
         except ErrorMeta as error:
             raise HTTPException(502, str(error))
+
+    @app.get("/api/adjuntos/whatsapp/{media_id}", dependencies=api)
+    def adjunto_whatsapp(media_id: str):
+        """Foto, audio, video o documento que mandó un cliente de WhatsApp (Meta solo manda el id)."""
+        if not _MEDIA_ID.fullmatch(media_id) or not almacen.tiene_adjunto("whatsapp", media_id):
+            raise HTTPException(404, "No hay un adjunto de WhatsApp con ese id")
+        try:
+            contenido, tipo = bandeja.meta.descargar_media(media_id)
+        except (ErrorMeta, FueraDeVentana) as error:
+            raise HTTPException(502, str(error))
+        return Response(contenido, media_type=tipo, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.post("/api/conversaciones/{conv_id}/estado", dependencies=api)
     def cambiar_estado(conv_id: int, datos: CambioEstado):

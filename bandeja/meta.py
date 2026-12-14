@@ -173,7 +173,7 @@ class ClienteMeta:
 
     # ------------------------------------------------------------ armado de pedidos
 
-    def _url_y_token(self, canal: str) -> tuple[str, str]:
+    def _url_y_token(self, canal: str, cuenta_id: str | None = None) -> tuple[str, str]:
         c = self.config
         if canal == "messenger":
             return f"{c.graph_url}/{c.api_version}/{c.fb_page_id or 'me'}/messages", c.fb_token
@@ -181,7 +181,8 @@ class ClienteMeta:
             base = c.ig_graph_url or c.graph_url
             return f"{base}/{c.api_version}/me/messages", c.ig_token
         if canal == "whatsapp":
-            return f"{c.graph_url}/{c.api_version}/{c.wa_phone_number_id}/messages", c.wa_token
+            # Se responde desde el número que recibió el mensaje (cuenta_id); si no se sabe, WA_PHONE_NUMBER_ID.
+            return f"{c.graph_url}/{c.api_version}/{cuenta_id or c.wa_phone_number_id}/messages", c.wa_token
         raise ValueError(f"Canal desconocido: {canal}")
 
     @staticmethod
@@ -206,9 +207,13 @@ class ClienteMeta:
 
     # ------------------------------------------------------------ envío
 
-    def enviar_texto(self, canal: str, contacto_id: str, texto: str, etiqueta: str | None = None) -> str | None:
-        """Envía un texto y devuelve el id que le asignó Meta. Reintenta una vez si Meta está saturado."""
-        url, token = self._url_y_token(canal)
+    def enviar_texto(self, canal: str, contacto_id: str, texto: str, etiqueta: str | None = None,
+                     cuenta_id: str | None = None) -> str | None:
+        """Envía un texto y devuelve el id que le asignó Meta. Reintenta una vez si Meta está saturado.
+
+        cuenta_id (solo WhatsApp): phone_number_id que recibió el mensaje del cliente; se responde desde ese número.
+        """
+        url, token = self._url_y_token(canal, cuenta_id if canal == "whatsapp" else None)
         if not token:
             raise ErrorMeta(f"El canal {canal} no tiene token configurado (revisá el .env)")
         cuerpo = self.cuerpo(canal, contacto_id, texto, etiqueta)
@@ -246,6 +251,35 @@ class ClienteMeta:
         explicacion = explicar_error(canal, codigo, subcodigo)
         raise ErrorMeta(f"Meta rechazó el envío: {mensaje}" + (f" -> {explicacion}" if explicacion else ""),
                         status=r.status_code, codigo=codigo, subcodigo=subcodigo)
+
+    # ------------------------------------------------------------ adjuntos de WhatsApp
+
+    def descargar_media(self, media_id: str) -> tuple[bytes, str]:
+        """Foto, audio, video o documento que mandó un cliente de WhatsApp: (contenido, tipo MIME).
+
+        Doc (WhatsApp Cloud API, Media): GET /{media-id} con WA_TOKEN devuelve url (dura 5 minutos) y mime_type;
+        después GET a esa url con el mismo token. Meta guarda la media unos 30 días.
+        """
+        c = self.config
+        if not c.wa_token:
+            raise ErrorMeta("WhatsApp no tiene token configurado. Arreglo: poné el token en WA_TOKEN")
+        encabezados = {"Authorization": f"Bearer {c.wa_token}"}
+        try:
+            r = self.http.get(f"{c.graph_url}/{c.api_version}/{media_id}", headers=encabezados)
+            if r.status_code >= 400:
+                self._lanzar_error("whatsapp", r)
+            datos = r.json()
+            if not datos.get("url"):
+                raise ErrorMeta("Meta no devolvió la dirección del archivo (puede haber vencido: guarda unos 30 días)")
+            archivo = self.http.get(datos["url"], headers=encabezados, follow_redirects=True)
+        except httpx.HTTPError as error:
+            raise ErrorMeta(f"No se pudo descargar el archivo de WhatsApp: {error}") from error
+        except ValueError as error:
+            raise ErrorMeta("Meta respondió algo que no es JSON al pedir el archivo") from error
+        if archivo.status_code >= 400:
+            raise ErrorMeta(f"Meta no entregó el archivo (HTTP {archivo.status_code}); probá de nuevo")
+        tipo = datos.get("mime_type") or archivo.headers.get("content-type") or "application/octet-stream"
+        return archivo.content, tipo
 
     # ------------------------------------------------------------ perfiles
 

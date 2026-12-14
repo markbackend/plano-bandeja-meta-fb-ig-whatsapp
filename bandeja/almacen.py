@@ -155,6 +155,23 @@ class Almacen:
             cur = self._con.execute("UPDATE mensajes SET estado = ? WHERE meta_id = ?", (estado, meta_id))
             return cur.rowcount > 0
 
+    def cambiar_texto(self, meta_id: str, canal: str, texto: str) -> bool:
+        """El cliente editó o borró un mensaje entrante: se guarda el texto nuevo (False si no estaba)."""
+        with self._lock, self._con:
+            cur = self._con.execute(
+                "UPDATE mensajes SET texto = ? WHERE meta_id = ? AND direccion = 'entrante' AND conversacion_id IN"
+                " (SELECT id FROM conversaciones WHERE canal = ?)", (texto, meta_id, canal))
+            return cur.rowcount > 0
+
+    def tiene_adjunto(self, canal: str, media_id: str) -> bool:
+        """True si algún mensaje del canal trae un adjunto con ese id (solo se descargan adjuntos recibidos)."""
+        with self._lock:
+            fila = self._con.execute(
+                "SELECT 1 FROM mensajes m JOIN conversaciones c ON c.id = m.conversacion_id WHERE c.canal = ? AND"
+                " EXISTS (SELECT 1 FROM json_each(m.adjuntos) WHERE json_extract(value, '$.id') = ?) LIMIT 1",
+                (canal, media_id)).fetchone()
+        return fila is not None
+
     def mensajes(self, conv_id: int) -> list[dict]:
         with self._lock:
             filas = self._con.execute(

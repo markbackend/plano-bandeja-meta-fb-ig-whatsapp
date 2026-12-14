@@ -27,6 +27,13 @@ Una sola bandeja web para atender los mensajes de **Facebook Messenger**, **Inst
   usuario que bloqueó la página, número de prueba, etc.).
 - **`python -m bandeja.verificar`**: revisa el `.env` y `reglas.json` del cliente contra Meta sin cambiar nada
   y dice qué falta y cómo arreglarlo.
+- **Fotos, audios, videos y documentos de WhatsApp** se ven y se escuchan en la bandeja (botón "ver": la bandeja
+  los baja de Meta con `WA_TOKEN`; Meta los guarda unos 30 días).
+- **Mensajes desde anuncios** (Click to WhatsApp / Messenger / Instagram): se guarda el título del anuncio.
+  **Editados** (Messenger) y **borrados** (Instagram/Messenger): se actualiza el texto en la bandeja.
+- **Problemas de configuración a la vista**: firma inválida (clave secreta equivocada) o avisos de otra
+  página/número que el del `.env` quedan en el log y en `/salud` con el valor exacto a poner; WhatsApp responde
+  desde el número que recibió el mensaje.
 - **Etiqueta `HUMAN_AGENT`** opcional (`HUMAN_AGENT=si`): una persona responde en Messenger e Instagram hasta
   7 días después, si la app tiene Human Agent aprobado.
 
@@ -87,14 +94,15 @@ de 24 h. Con `demo.py --verificar` hace la prueba de punta a punta y sale (impri
 .venv/Scripts/python.exe -m pytest
 ```
 
-147 pruebas. No usan internet: la Graph API, Telegram y el webhook de avisos se simulan con un transporte
+160 pruebas. No usan internet: la Graph API, Telegram y el webhook de avisos se simulan con un transporte
 httpx falso (`tests/conftest.py`), y la prueba de punta a punta conecta el simulador con la bandeja por
 `TestClient`. Cubren firma, verificación, los tres formatos, duplicados, ecos, estados de WhatsApp, envío
 por cada canal, ventana de 24 h (propia y error de Meta), reintentos, API con clave, asignación, notas,
 automáticas, horario, recarga de reglas y avisos; además (`test_primera_vez.py`, `test_verificar.py`) BSUID,
 errores de Meta explicados, HUMAN_AGENT, cada error de `reglas.json` y `.env` con su arreglo, y el verificador
 contra una Meta falsa que responde como la documentación (token vencido, de usuario, sin permisos, página sin
-suscripción, Instagram sin conectar, número equivocado...).
+suscripción, Instagram sin conectar, número equivocado...); y (`test_adaptacion_real.py`) firma inválida con su
+arreglo, avisos de otra cuenta, adjuntos de WhatsApp, anuncios, editados y borrados.
 
 ## Configurar con Meta (producción)
 
@@ -102,11 +110,12 @@ suscripción, Instagram sin conectar, número equivocado...).
 2. Crear una app de tipo **Empresa** en developers.facebook.com y agregar los productos **Messenger**,
    **Instagram** y **WhatsApp**.
 3. Webhook: URL `https://tu-dominio/webhook`, token de verificación = `META_VERIFY_TOKEN`.
-   - Messenger: suscribir la página a `messages`, `messaging_postbacks` y `message_echoes`.
+   - Messenger: suscribir la página a `messages`, `messaging_postbacks`, `message_echoes` y `message_edits`.
    - Instagram: suscribir a `messages` (y `messaging_postbacks` si se usan botones).
    - WhatsApp: suscribir la cuenta de WhatsApp Business al campo `messages`.
 4. Tokens: `FB_PAGE_TOKEN` (token de la página, mejor de un usuario del sistema para que no venza),
-   `IG_TOKEN` (vacío = usa el de la página), `WA_PHONE_NUMBER_ID` y `WA_TOKEN`.
+   `IG_TOKEN` (vacío = usa el de la página), `WA_PHONE_NUMBER_ID` y `WA_TOKEN`. `META_APP_SECRET` es la
+   **Clave secreta** (32 letras y números), no el Identificador de la app: si está mal, ningún aviso pasa la firma.
 5. Arrancar: `.venv/Scripts/python.exe -m bandeja` (o `uvicorn bandeja.app:crear_app --factory`).
 
 ### Permisos de Meta que hacen falta (revisado en la doc oficial el 12-12-2026)
@@ -183,7 +192,12 @@ Orden recomendado (con pantalla compartida; el cliente inicia sesión, nunca nos
 5. **Publicar** la bandeja con HTTPS (ver Desplegar), registrar el webhook en Meta con `META_VERIFY_TOKEN` y
    correr `python -m bandeja.verificar --url https://la-bandeja-del-cliente` (prueba /salud y el webhook).
 6. **Prueba real** con una cuenta tester: escribir a la página, a Instagram y al número; ver que llegan, que
-   salen las automáticas y responder desde la bandeja.
+   salen las automáticas y responder desde la bandeja. Mandar también una foto y un audio por WhatsApp y abrirlos.
+   Después, **volver a correr** `python -m bandeja.verificar --url ...`: si la bandeja vio avisos con firma
+   inválida o de otra página/número, sale FALTA con el valor exacto (`/salud` lo muestra en `arreglos`).
+   - **No llega nada de un canal**: mirar `/salud`. `firmas_invalidas` > 0 = `META_APP_SECRET` equivocado
+     (si son solo de Instagram con login de Instagram: `IG_APP_SECRET`). Si está en 0, la página/cuenta no está
+     suscripta (lo dice el verificador) o la persona que escribe no tiene rol en la app (sin App Review).
 7. **App Review** (días o semanas): pedir `pages_messaging` (Messenger) y, si hace falta, el acceso avanzado de
    Instagram y Human Agent. **Mientras tanto funciona solo con cuentas que tengan rol en la app**: avisarle al
    cliente desde el presupuesto; WhatsApp no depende de esto.
@@ -202,7 +216,7 @@ Tiempo total con el cliente: 2-3 h la primera vez (más la espera de App Review)
 | Usuarios con clave propia por agente (en vez de una clave común) | `bandeja/app.py` (`exigir_clave`) + tabla en `almacen.py` | 2-3 h |
 | Enviar plantillas de WhatsApp fuera de las 24 h | `bandeja/meta.py` (cuerpo `type: template`) + botón en el HTML | 2-3 h |
 | Etiqueta `HUMAN_AGENT` en Messenger e Instagram (si la tienen aprobada) | `.env` (`HUMAN_AGENT=si`) | 5 min |
-| Enviar imágenes/archivos o descargar los de WhatsApp (media id) | `bandeja/meta.py`, `app.py` | 2-4 h |
+| Enviar imágenes/archivos (recibirlos y verlos ya está) | `bandeja/meta.py`, `app.py` | 2-3 h |
 | Pasar a PostgreSQL | `bandeja/almacen.py` | 2-3 h |
 | Despliegue en VPS/Render con HTTPS y copia de la base | servidor | 1-2 h |
 | Probar con el número/página real y ajustar | — | 1 h |
@@ -225,8 +239,9 @@ Lo mínimo (Meta + reglas + despliegue) son unas 4 horas; con plantillas y usuar
 
 ## Limitaciones conocidas
 
-- Solo texto saliente (los adjuntos entrantes se muestran; los de WhatsApp vienen como id de media y hay que
-  descargarlos con el token).
+- Solo texto saliente (los adjuntos entrantes se ven: los de WhatsApp con el botón "ver", que los baja de Meta;
+  los de Messenger/Instagram son enlaces de Meta que vencen con el tiempo).
+- Reacciones (emoji sobre un mensaje) no se muestran.
 - Una clave común para la bandeja; el nombre del agente lo escribe cada uno al entrar.
 - No envía plantillas de WhatsApp: fuera de las 24 h avisa y no envía (ver checklist). La etiqueta
   `HUMAN_AGENT` está, pero solo sirve con la función aprobada en App Review.

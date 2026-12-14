@@ -89,7 +89,16 @@ def revisar_entorno(env: dict | None = None) -> list[str]:
         numero = re.search(r"\d+", version)
         errores.append(f"META_API_VERSION vale {version!r}. Arreglo: poné META_API_VERSION="
                        f"v{numero.group() if numero else '27'}.0")
-    for nombre in ("FB_PAGE_TOKEN", "IG_TOKEN", "WA_TOKEN", "META_APP_SECRET"):
+    for nombre, donde in (("META_APP_SECRET", "developers.facebook.com > tu app > Configuración > Básica > Clave "
+                                              "secreta de la app (botón Mostrar)"),
+                          ("IG_APP_SECRET", "developers.facebook.com > tu app > Instagram > Configuración de la API "
+                                            "con inicio de sesión de Instagram > Clave secreta de la app de Instagram")):
+        valor = v(nombre)
+        if valor.isdigit():  # la clave secreta tiene letras y números (32); el id de la app, solo números
+            errores.append(f"{nombre} vale un número de {len(valor)} dígitos: eso es el Identificador de la app, no la "
+                           f"clave secreta (con eso ningún aviso de Meta pasa la firma). Arreglo: copiá {donde} y "
+                           f"ponela en {nombre}")
+    for nombre in ("FB_PAGE_TOKEN", "IG_TOKEN", "WA_TOKEN", "META_APP_SECRET", "IG_APP_SECRET"):
         valor = v(nombre)
         if valor.lower().startswith("bearer "):
             errores.append(f"{nombre} empieza con 'Bearer '. Arreglo: borrá 'Bearer ' y dejá solo el token")
@@ -137,6 +146,9 @@ class Config:
     ig_account_id: str = ""
     ig_token: str = ""
     ig_graph_url: str = ""
+    # Solo "Instagram con inicio de sesión de Instagram": si los avisos de Instagram llegan firmados con la clave
+    # secreta de la app de Instagram (distinta de META_APP_SECRET), se acepta también esa firma.
+    ig_app_secret: str = ""
     # WhatsApp Cloud API
     wa_phone_number_id: str = ""
     wa_token: str = ""
@@ -183,6 +195,7 @@ class Config:
             ig_account_id=e("IG_ACCOUNT_ID", ""),
             ig_token=e("IG_TOKEN", "") or fb_token,
             ig_graph_url=e("IG_GRAPH_URL", "").rstrip("/"),
+            ig_app_secret=e("IG_APP_SECRET", ""),
             wa_phone_number_id=e("WA_PHONE_NUMBER_ID", ""),
             wa_token=e("WA_TOKEN", ""),
             wa_waba_id=e("WA_WABA_ID", ""),

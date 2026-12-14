@@ -22,6 +22,7 @@ Formatos según la documentación oficial (consultada 12-12-2026):
 
 import argparse
 import logging
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -190,22 +191,24 @@ def _revisar_messenger(graph: _Graph, c: Config, base: str, informe: Informe) ->
     if propia is None and not app_id and len(apps) == 1:
         propia = apps[0]
     comando = (f"curl -X POST \"https://graph.facebook.com/{c.api_version}/{pagina_id}/subscribed_apps"
-               "?subscribed_fields=messages,messaging_postbacks,message_echoes&access_token=<FB_PAGE_TOKEN>\"")
+               "?subscribed_fields=messages,messaging_postbacks,message_echoes,message_edits"
+               "&access_token=<FB_PAGE_TOKEN>\"")
     if propia is None:
         informe.falta("La página no está suscripta a esta app: los mensajes de Messenger NO llegan al webhook. "
                       "Arreglo: developers.facebook.com > tu app > Messenger > Configuración de la API > Webhooks > "
-                      f"Agregar suscripciones (messages, messaging_postbacks, message_echoes), o: {comando}")
+                      "Agregar suscripciones (messages, messaging_postbacks, message_echoes, message_edits), o: "
+                      f"{comando}")
         return d, pagina_id
     campos = set(propia.get("subscribed_fields") or [])
     if "messages" not in campos:
         informe.falta("La página está conectada a la app pero sin el campo messages: no llegan los mensajes. "
                       f"Arreglo: {comando}")
     else:
-        extras = [f for f in ("messaging_postbacks", "message_echoes") if f not in campos]
+        extras = [f for f in ("messaging_postbacks", "message_echoes", "message_edits") if f not in campos]
         informe.ok(f"La página manda los mensajes a la app ({propia.get('name') or propia.get('id')})")
         if extras:
-            informe.aviso(f"Falta suscribir {', '.join(extras)} (botones y respuestas hechas desde Meta Business "
-                          f"Suite). Arreglo: {comando}")
+            informe.aviso(f"Falta suscribir {', '.join(extras)} (botones, respuestas hechas desde Meta Business Suite y "
+                          f"mensajes editados). Arreglo: {comando}")
     return d, pagina_id
 
 
@@ -349,9 +352,19 @@ def _revisar_servidor(c: Config, url: str, http: httpx.Client, informe: Informe)
         return
     informe.ok(f"El servidor responde en {url}")
     try:
-        problemas = int((r.json() or {}).get("reglas_con_problemas") or 0)
+        salud = r.json() or {}
+        problemas = int(salud.get("reglas_con_problemas") or 0)
+        firmas = int(salud.get("firmas_invalidas") or 0)
+        arreglos = [str(a) for a in salud.get("arreglos") or [] if a]
     except (ValueError, AttributeError, TypeError):
-        problemas = 0
+        problemas, firmas, arreglos = 0, 0, []
+    if firmas:
+        informe.falta(f"El servidor recibió {firmas} aviso(s) de Meta con firma inválida: esos mensajes se perdieron. "
+                      "Arreglo: en el .env del servidor poné en META_APP_SECRET la Clave secreta de la app "
+                      "(developers.facebook.com > tu app > Configuración > Básica > Mostrar) y reinicialo")
+    for arreglo in arreglos:
+        if "firma inválida" not in arreglo:
+            informe.falta(f"El servidor avisa: {arreglo}")
     if problemas:
         informe.falta(f"El reglas.json del servidor tiene {problemas} problema(s). Arreglo: corré este comando en el "
                       "servidor o copiale el reglas.json revisado")
@@ -371,8 +384,8 @@ def _revisar_servidor(c: Config, url: str, http: httpx.Client, informe: Informe)
 
 def verificar(c: Config, http: httpx.Client | None = None, url: str = "") -> Informe:
     """Corre todas las revisiones de solo lectura y devuelve el informe (no imprime)."""
-    informe = Informe(secretos=(c.fb_token, c.ig_token, c.wa_token, c.app_secret, c.verify_token, c.clave_bandeja,
-                                c.telegram_token))
+    informe = Informe(secretos=(c.fb_token, c.ig_token, c.wa_token, c.app_secret, c.ig_app_secret, c.verify_token,
+                                c.clave_bandeja, c.telegram_token))
     propio = http is None
     http = http or httpx.Client(timeout=httpx.Timeout(15, connect=5))
     try:
@@ -386,6 +399,11 @@ def verificar(c: Config, http: httpx.Client | None = None, url: str = "") -> Inf
                 informe.falta(f"{c.reglas_path.name}: {p}")
         else:
             informe.ok(f"{c.reglas_path.name} sin problemas")
+        for nombre, valor in (("META_APP_SECRET", c.app_secret), ("IG_APP_SECRET", c.ig_app_secret)):
+            if valor and not re.fullmatch(r"[0-9a-f]{32}", valor):
+                informe.aviso(f"{nombre} tiene {len(valor)} caracteres y la clave secreta de una app de Meta suele tener "
+                              "32 (letras a-f y números). Si los mensajes no llegan, copiá de nuevo developers.facebook"
+                              ".com > tu app > Configuración > Básica > Clave secreta de la app (Mostrar)")
         if len(c.clave_bandeja) < 12:
             informe.falta("BANDEJA_CLAVE es corta: cualquiera podría adivinarla. Arreglo: poné una clave de 12 "
                           "caracteres o más")

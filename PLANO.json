@@ -25,7 +25,7 @@
     "fastapi"
   ],
   "lenguaje": "Python 3.12 (FastAPI, httpx, SQLite)",
-  "pruebas": "147 pasan, 0 fallan",
+  "pruebas": "160 pasan, 0 fallan",
   "horas_adaptar": "3-6",
   "precio_sugerido_usd": "250-600"
 }

@@ -46,6 +46,17 @@ class EstadoEntrega:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class Cambio:
+    """El cliente editó (Messenger: message_edit) o borró (Instagram/Messenger: is_deleted) un mensaje ya guardado."""
+    id: str                      # mid del mensaje original
+    canal: str
+    texto: str                   # texto nuevo que se guarda en lugar del anterior
+
+
+TEXTO_BORRADO = "[el cliente borró este mensaje]"
+
+
 def firma_valida(cuerpo: bytes, firma: str | None, app_secret: str) -> bool:
     """Meta firma cada aviso con HMAC-SHA256 del cuerpo crudo usando el secreto de la app."""
     if not firma or not firma.startswith("sha256=") or not app_secret:
@@ -93,6 +104,44 @@ def leer_evento(aviso: dict) -> tuple[list[Mensaje], list[EstadoEntrega]]:
     return mensajes, estados
 
 
+def leer_cambios(aviso: dict) -> list[Cambio]:
+    """Ediciones y borrados de mensajes de Messenger/Instagram (WhatsApp no los manda por la Cloud API).
+
+    Formato verificado el 14-12-2026: developers.facebook.com/docs/messenger-platform/reference/webhook-events/
+    message-edits (messaging[].message_edit con mid, text y num_edit; hay que suscribir el campo message_edits) y
+    los ejemplos de webhooks de Instagram (message con mid e is_deleted: true).
+    """
+    canal = OBJETO_A_CANAL.get(aviso.get("object", ""))
+    if canal not in ("messenger", "instagram"):
+        return []
+    cambios = []
+    for entrada in aviso.get("entry") or []:
+        if not isinstance(entrada, dict):
+            continue
+        for item in _items_messaging(entrada):
+            edicion = item.get("message_edit")
+            if isinstance(edicion, dict) and edicion.get("mid"):
+                cambios.append(Cambio(str(edicion["mid"]), canal, f"{edicion.get('text') or ''} (editado)".strip()))
+            m = item.get("message")
+            if isinstance(m, dict) and m.get("is_deleted") and m.get("mid"):
+                cambios.append(Cambio(str(m["mid"]), canal, TEXTO_BORRADO))
+    return cambios
+
+
+def _anuncio_messaging(item: dict, m: dict) -> dict | None:
+    """Mensaje que llegó desde un anuncio (Click to Messenger / Instagram): referral con source ADS.
+
+    Doc (14-12-2026): developers.facebook.com/docs/messenger-platform/reference/webhook-events/messaging_referrals
+    (messaging[].referral con source, ad_id y ads_context_data.ad_title / photo_url).
+    """
+    ref = item.get("referral") or m.get("referral")
+    if not isinstance(ref, dict) or str(ref.get("source", "")).upper() != "ADS":
+        return None
+    contexto = ref.get("ads_context_data") or {}
+    titulo = contexto.get("ad_title") or ref.get("ref") or (f"anuncio {ref['ad_id']}" if ref.get("ad_id") else "anuncio")
+    return {"tipo": "anuncio", "titulo": titulo, "url": None}
+
+
 # ---------------------------------------------------------------- Messenger e Instagram
 
 def _items_messaging(entrada: dict) -> list[dict]:
@@ -124,6 +173,9 @@ def _leer_messaging(canal: str, entrada: dict) -> list[Mensaje]:
                 {"tipo": a.get("type", "archivo"), "url": (a.get("payload") or {}).get("url")}
                 for a in m.get("attachments") or []
             )
+            anuncio = None if eco else _anuncio_messaging(item, m)
+            if anuncio:
+                adjuntos += (anuncio,)
             texto = m.get("text") or ""
             if not texto and not adjuntos:
                 texto = "[mensaje sin texto]"
@@ -198,6 +250,10 @@ def _leer_whatsapp(entrada: dict) -> tuple[list[Mensaje], list[EstadoEntrega]]:
                 continue
             contacto = str(contacto)
             texto, adjuntos = _texto_whatsapp(m)
+            ref = m.get("referral")
+            if isinstance(ref, dict):  # Click to WhatsApp: el cliente escribió desde un anuncio o publicación
+                adjuntos += ({"tipo": "anuncio", "titulo": ref.get("headline") or ref.get("body") or "anuncio",
+                              "url": ref.get("source_url")},)
             mensajes.append(Mensaje(
                 id=m["id"], canal="whatsapp", cuenta_id=cuenta,
                 contacto_id=contacto, contacto_nombre=nombres.get(contacto) or nombres.get(m.get("from_user_id")),

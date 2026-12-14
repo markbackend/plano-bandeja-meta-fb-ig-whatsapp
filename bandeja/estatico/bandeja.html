@@ -188,7 +188,7 @@ async function abrir(id) {
 async function cargarHilo(forzar) {
   const d = await api("/api/conversaciones/" + actual);
   const firma = JSON.stringify([d.mensajes.length, d.notas.length, d.conversacion.estado, d.conversacion.agente,
-                                d.conversacion.contacto_nombre, d.aviso_ventana, d.mensajes.map(m => m.estado)]);
+                                d.conversacion.contacto_nombre, d.aviso_ventana, d.mensajes.map(m => [m.estado, m.texto])]);
   if (!forzar && firma === firmaHilo) return;
   firmaHilo = firma;
   const c = d.conversacion;
@@ -202,8 +202,10 @@ async function cargarHilo(forzar) {
     const b = el("div", "msj " + m.direccion, m.texto);
     for (const a of m.adjuntos || []) {
       const linea = el("div");
-      if (a.url && /^https?:\/\//i.test(a.url)) { const link = el("a", "", "[" + a.tipo + "] abrir"); link.href = a.url; link.target = "_blank"; link.rel = "noopener noreferrer"; linea.appendChild(link); }
-      else linea.textContent = "[" + a.tipo + (a.nombre ? ": " + a.nombre : "") + "]";
+      const rotulo = "[" + a.tipo + (a.titulo ? ": " + a.titulo : "") + (a.nombre ? ": " + a.nombre : "") + "]";
+      if (a.url && /^https?:\/\//i.test(a.url)) { const link = el("a", "", rotulo + " abrir"); link.href = a.url; link.target = "_blank"; link.rel = "noopener noreferrer"; linea.appendChild(link); }
+      else if (c.canal === "whatsapp" && a.id) { const link = el("a", "", rotulo + " ver"); link.href = "#"; link.onclick = (ev) => { ev.preventDefault(); verAdjunto(a, linea); }; linea.appendChild(link); }
+      else linea.textContent = rotulo;
       b.appendChild(linea);
     }
     b.appendChild(el("div", "pie", hora(m.fecha) + (m.autor ? " · " + m.autor : "") + (m.estado ? " · " + m.estado : "")));
@@ -224,6 +226,23 @@ async function cargarHilo(forzar) {
     div.appendChild(el("div", "pie", n.autor + " · " + hora(n.fecha)));
     notas.appendChild(div);
   }
+}
+
+// Fotos, audios y archivos de WhatsApp: Meta solo manda el id; la bandeja los baja con el token (con la clave).
+async function verAdjunto(a, linea) {
+  linea.textContent = "Cargando...";
+  try {
+    const r = await fetch("/api/adjuntos/whatsapp/" + encodeURIComponent(a.id), { headers: { "Authorization": "Bearer " + clave } });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || "Error " + r.status); }
+    const blob = await r.blob(); const url = URL.createObjectURL(blob); const tipo = blob.type || a.mime || "";
+    let nodo;
+    if (tipo.startsWith("image/")) { nodo = el("img"); nodo.style.maxWidth = "100%"; }
+    else if (tipo.startsWith("audio/")) { nodo = el("audio"); nodo.controls = true; }
+    else if (tipo.startsWith("video/")) { nodo = el("video"); nodo.controls = true; nodo.style.maxWidth = "100%"; }
+    else { nodo = el("a", "", "Descargar " + (a.nombre || a.tipo)); nodo.href = url; nodo.download = a.nombre || ("adjunto-" + a.id); }
+    if (nodo.tagName !== "A") nodo.src = url;
+    linea.replaceChildren(nodo);
+  } catch (e) { linea.textContent = "No se pudo bajar el adjunto: " + e.message; }
 }
 
 async function cambiarEstado(estado) {
